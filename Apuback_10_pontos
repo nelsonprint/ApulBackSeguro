@@ -1,0 +1,108 @@
+var
+  hpv, lpv, lpc, mAtr, Atr, hpc, Stop: Float;
+  SinalC, SinalV, SinalSC, SinalSV: Boolean;
+  CandleAlta, CandleBaixa: Boolean;
+  MediaCurta, MediaLonga: Float;
+  EntradaCompraValida, EntradaVendaValida: Boolean;
+  UltimaOperacao: Integer; // candle da última operação fechada
+  MinimoEntreOperacoes: Integer; // intervalo mínimo em candles
+  OperacaoEmAndamento: Boolean; // indica se posição está aberta
+  PodeTentarEntrada: Boolean; // controle para tentar abrir nova operação
+
+// =====================
+// FUNÇÃO: ZONAS PROIBIDAS DE OPERAÇÃO
+// =====================
+function EmZonaRestrita(preco: real): boolean;
+begin
+  result := 
+    ((preco >= 135815) and (preco <= 136091)) or
+    ((preco >= 136498) and (preco <= 136774)) or
+    ((preco >= 137185) and (preco <= 137461)) or
+    ((preco >= 137873) and (preco <= 138151)) or
+    ((preco >= 138569) and (preco <= 138845));
+end;
+
+inicio
+
+  MinimoEntreOperacoes := 3;
+
+  hpc := Highest(high, 20);
+  lpc := Lowest(Low, 10);
+
+  hpv := Highest(high, 10);
+  lpv := Lowest(Low, 20);
+
+  atr := AvgTrueRange(20, 0);
+  mAtr := Media(20, atr);
+
+  MediaCurta := Media(Close, 9);
+  MediaLonga := Media(Close, 21);
+
+  CandleAlta := Close > Open;
+  CandleBaixa := Close < Open;
+
+  SinalC  := (Close > hpc[1]);
+  SinalSC := (Close < lpc[1]);
+
+  SinalV  := (Close < lpv[1]);
+  SinalSV := (Close > hpv[1]);
+
+  EntradaCompraValida := SinalC and CandleAlta and (MediaCurta >= MediaLonga);
+  EntradaVendaValida  := SinalV and CandleBaixa and (MediaCurta <= MediaLonga);
+
+  if UltimaOperacao = 0 then UltimaOperacao := -10; // inicialização segura
+
+  // Atualiza estado da operação
+  if IsBought or IsSold then
+  begin
+    OperacaoEmAndamento := True;
+    PodeTentarEntrada := False;
+  end
+  else
+  begin
+    if OperacaoEmAndamento then
+    begin
+      // operação acabou de fechar
+      OperacaoEmAndamento := False;
+      UltimaOperacao := CurrentBar;
+      PodeTentarEntrada := True; // libera tentar nova entrada no mesmo candle
+    end
+    else
+      PodeTentarEntrada := True; // se já não está operando, pode tentar
+  end;
+
+  // Gerenciamento das posições abertas
+  if IsBought then
+  begin
+    if SinalSC then ClosePosition;
+    SellToCoverStop(BuyPrice - Stop, BuyPrice - Stop - 500);
+  end;
+
+  if IsSold then
+  begin
+    if SinalSV then ClosePosition;
+    BuyToCoverStop(SellPrice + Stop, SellPrice + Stop + 500);
+  end;
+
+  // Tentar abrir nova operação se permitido e respeitando intervalo mínimo
+  // Usando Close[1] para verificar zona restrita, evitando entrada dentro da zona
+  if PodeTentarEntrada and (not OperacaoEmAndamento) and (CurrentBar > UltimaOperacao + MinimoEntreOperacoes) then
+  begin
+    Stop := mAtr * 2;
+    if Stop = 0 then Stop := 100;
+
+    if EntradaCompraValida and (not EmZonaRestrita(Close[1])) then
+    begin
+      BuyAtMarket;
+      OperacaoEmAndamento := True;
+      PodeTentarEntrada := False;
+    end
+    else if EntradaVendaValida and (not EmZonaRestrita(Close[1])) then
+    begin
+      SellShortAtMarket;
+      OperacaoEmAndamento := True;
+      PodeTentarEntrada := False;
+    end;
+  end;
+
+fim;
